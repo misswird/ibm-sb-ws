@@ -1,4 +1,4 @@
-## 本项目由 [Muse](https://muse.ai) 开发 —— Meta 的个人 AI 助手。
+## 本项目由 [Muse](https://muse.ai) 后期维护开发 —— Meta 的个人 AI 助手。
 ### 注册地址 https://linuxone.cloud.marist.edu/
 ## 运行说明
 
