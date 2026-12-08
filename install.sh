@@ -1,4 +1,9 @@
 #!/bin/bash
+# ibmf install.sh — IBM 免费机 sing-box 节点一键部署（交互向导）
+# 基于 byJoey/ibmfree，核心脚本来自 eooce (github.com/eooce)。
+# v1.1 修订（2026-12-08）：删除结尾的 iptables -F；核心脚本下载后做 SHA256 校验；
+# 以 printf -v 取代 eval；密钥不再明文回显；超时 60s → 300s；合并重复的推荐安装流程。
+set -uo pipefail
 # --- Color Definitions ---
 COLOR_RED='\033[0;31m'
 COLOR_GREEN='\033[0;32m'
@@ -37,30 +42,70 @@ echo -e "${COLOR_GREEN}>>> 小白用户建议直接一路回车，使用默认�
 echo
 
 # --- 读取用户输入的函数 ---
+# 用法：read_input "提示文字" 变量名 "默认值" "建议文字" ["secret"]
+# 第 5 个参数为 secret 时，默认值在提示中显示为 [已设置]，不回显原文。
+# 注意：赋值一律用 printf -v，不用 eval，避免输入中的引号或 $() 被执行。
 read_input() {
   local prompt_text="$1"
   local variable_name="$2"
   local default_value="$3"
-  local advice_text="$4"
+  local advice_text="${4:-}"
+  local secret_flag="${5:-}"
 
   if [ -n "$advice_text" ]; then
-    echo -e "${COLOR_CYAN}  ${advice_text}${COLOR_RESET}" 
+    echo -e "${COLOR_CYAN}  ${advice_text}${COLOR_RESET}"
+  fi
+
+  local display_default="$default_value"
+  if [ -n "$secret_flag" ] && [ -n "$display_default" ]; then
+    display_default="[已设置]"
   fi
 
   if [ -n "$default_value" ]; then
-    read -p "$(echo -e ${COLOR_YELLOW}"[?] ${prompt_text} [${default_value}]: "${COLOR_RESET})" user_input 
-    eval "$variable_name=\"${user_input:-$default_value}\""
-  else 
-    local current_var_value=$(eval echo \$$variable_name)
+    read -p "$(echo -e ${COLOR_YELLOW}"[?] ${prompt_text} [${display_default}]: "${COLOR_RESET})" user_input
+    printf -v "$variable_name" '%s' "${user_input:-$default_value}"
+  else
+    local current_var_value="${!variable_name:-}"
+    local display_current="$current_var_value"
+    if [ -n "$secret_flag" ] && [ -n "$display_current" ]; then
+      display_current="[已设置]"
+    fi
     if [ -n "$current_var_value" ]; then
-        read -p "$(echo -e ${COLOR_YELLOW}"[?] ${prompt_text} [${current_var_value}]: "${COLOR_RESET})" user_input
-        eval "$variable_name=\"${user_input:-$current_var_value}\""
+        read -p "$(echo -e ${COLOR_YELLOW}"[?] ${prompt_text} [${display_current}]: "${COLOR_RESET})" user_input
+        printf -v "$variable_name" '%s' "${user_input:-$current_var_value}"
     else
         read -p "$(echo -e ${COLOR_YELLOW}"[?] ${prompt_text}: "${COLOR_RESET})" user_input
-        eval "$variable_name=\"$user_input\""
+        printf -v "$variable_name" '%s' "$user_input"
     fi
   fi
-  echo 
+  echo
+}
+
+# --- 输入校验与密钥打码 ---
+is_valid_uuid() {
+  [[ "$1" =~ ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$ ]]
+}
+
+is_valid_port() {
+  [[ "$1" =~ ^[0-9]+$ ]] && [ "$1" -ge 1 ] && [ "$1" -le 65535 ]
+}
+
+# 密钥只显示首尾各 4 位，中间打码；太短则全部打码；为空显示未设置
+mask_secret() {
+  local value="$1"
+  if [ -z "$value" ]; then echo "(未设置)"; return; fi
+  if [ "${#value}" -le 8 ]; then echo "********"; else echo "${value:0:4}********${value: -4}"; fi
+}
+
+# 端口输入：只接受 1-65535，非法值清空并提示，不会把非法端口带进部署
+read_port_input() {
+  local prompt_text="$1" variable_name="$2" default_value="$3"
+  read_input "$prompt_text" "$variable_name" "$default_value"
+  local value="${!variable_name:-}"
+  if [ -n "$value" ] && ! is_valid_port "$value"; then
+    echo -e "${COLOR_YELLOW}  ⚠ 端口 \"$value\" 无效（应为 1-65535），已忽略该项。${COLOR_RESET}"
+    printf -v "$variable_name" '%s' ""
+  fi
 }
 
 # --- 初始化变量 ---
@@ -86,25 +131,36 @@ HY2_PORT=''
 REALITY_PORT=''    
 
 
+# --- 核心脚本来源与完整性校验 ---
+# SB_SCRIPT_URL 为核心脚本下载地址；SB_SCRIPT_SHA256 为该文件当前版本的 SHA256，
+# 下载后校验，不一致则删除文件并拒绝执行。上游更新文件后，需同步更新此值。
+# 可用环境变量覆盖：SB_SCRIPT_URL / SB_SCRIPT_SHA256 / SB_TIMEOUT_SECONDS。
+SB_SCRIPT_URL="${SB_SCRIPT_URL:-https://main.ssss.nyc.mn/sb.sh}"
+SB_SCRIPT_SHA256="${SB_SCRIPT_SHA256:-efa411871b77ac521ba2978db65846b8e375acd617b1df470b610f263d64b1d1}"
+SB_TIMEOUT_SECONDS="${SB_TIMEOUT_SECONDS:-300}"
+
+
 # --- UUID 处理函数 ---
 handle_uuid_generation() {
   echo -e "${COLOR_MAGENTA}--- UUID 配置 ---${COLOR_RESET}"
-  read_input "请输入您要使用的 UUID (留空则自动生成):" CUSTOM_UUID ""
-  if [ -z "$CUSTOM_UUID" ]; then
-    if command -v uuidgen &> /dev/null; then
-      CUSTOM_UUID=$(uuidgen)
-      echo -e "${COLOR_GREEN}  ✓ 已自动生成 UUID: ${COLOR_WHITE_BOLD}$CUSTOM_UUID${COLOR_RESET}"
-    else
-      echo -e "${COLOR_RED}  ✗ 错误: \`uuidgen\` 命令未找到。请安装 \`uuidgen\` 或手动提供 UUID。${COLOR_RESET}"
-      read_input "请手动输入一个 UUID:" CUSTOM_UUID ""
-      if [ -z "$CUSTOM_UUID" ]; then
-        echo -e "${COLOR_RED}  ✗ 未提供 UUID，脚本无法继续。${COLOR_RESET}"
-        exit 1
+  while true; do
+    read_input "请输入您要使用的 UUID (留空则自动生成):" CUSTOM_UUID ""
+    if [ -z "$CUSTOM_UUID" ]; then
+      if command -v uuidgen &> /dev/null; then
+        CUSTOM_UUID=$(uuidgen)
+        echo -e "${COLOR_GREEN}  ✓ 已自动生成 UUID: ${COLOR_WHITE_BOLD}$CUSTOM_UUID${COLOR_RESET}"
+        break
       fi
+      echo -e "${COLOR_RED}  ✗ 错误: \`uuidgen\` 命令未找到。请安装 \`uuidgen\` 或手动提供 UUID。${COLOR_RESET}"
+      continue
     fi
-  else
-    echo -e "${COLOR_GREEN}  ✓ 将使用您提供的 UUID: ${COLOR_WHITE_BOLD}$CUSTOM_UUID${COLOR_RESET}"
-  fi
+    if is_valid_uuid "$CUSTOM_UUID"; then
+      echo -e "${COLOR_GREEN}  ✓ 将使用您提供的 UUID: ${COLOR_WHITE_BOLD}$CUSTOM_UUID${COLOR_RESET}"
+      break
+    fi
+    echo -e "${COLOR_YELLOW}  ⚠ UUID 格式不正确（应为 8-4-4-4-12 位十六进制），请重新输入。${COLOR_RESET}"
+    CUSTOM_UUID=""
+  done
   echo
 }
 
@@ -140,7 +196,7 @@ handle_nezha_config() {
               echo -e "${COLOR_GREEN}  ✓ 已从 v0 命令解析:${COLOR_RESET}"
               echo -e "${COLOR_GREEN}    NEZHA_SERVER: ${COLOR_WHITE_BOLD}${NEZHA_SERVER}${COLOR_RESET}"
               echo -e "${COLOR_GREEN}    NEZHA_PORT:   ${COLOR_WHITE_BOLD}${NEZHA_PORT}${COLOR_RESET}"
-              echo -e "${COLOR_GREEN}    NEZHA_KEY:    ${COLOR_WHITE_BOLD}${NEZHA_KEY}${COLOR_RESET}"
+              echo -e "${COLOR_GREEN}    NEZHA_KEY:    ${COLOR_WHITE_BOLD}$(mask_secret "$NEZHA_KEY")${COLOR_RESET}"
             else
               echo -e "${COLOR_RED}  ✗ 未能从 v0 命令中解析出所有参数。请检查命令或选择手动输入。${COLOR_RESET}"
               NEZHA_SERVER=""; NEZHA_PORT=""; NEZHA_KEY=""
@@ -157,7 +213,7 @@ handle_nezha_config() {
               echo -e "${COLOR_GREEN}  ✓ 已从 v1 命令解析:${COLOR_RESET}"
               echo -e "${COLOR_GREEN}    NEZHA_SERVER: ${COLOR_WHITE_BOLD}${NEZHA_SERVER}${COLOR_RESET}"
               echo -e "${COLOR_GREEN}    NEZHA_PORT: (留空，端口已在SERVER中)${COLOR_RESET}"
-              echo -e "${COLOR_GREEN}    NEZHA_KEY: ${COLOR_WHITE_BOLD}${NEZHA_KEY}${COLOR_RESET}"
+              echo -e "${COLOR_GREEN}    NEZHA_KEY: ${COLOR_WHITE_BOLD}$(mask_secret "$NEZHA_KEY")${COLOR_RESET}"
             else
               echo -e "${COLOR_RED}  ✗ 未能从 v1 命令中解析出 NZ_SERVER 或 NZ_CLIENT_SECRET。请检查命令或选择手动输入。${COLOR_RESET}"
               NEZHA_SERVER=""; NEZHA_PORT=""; NEZHA_KEY=""
@@ -263,15 +319,15 @@ run_deployment() {
   echo -e "    ${COLOR_WHITE_BOLD}UUID:${COLOR_RESET} $CUSTOM_UUID"
   echo -e "    ${COLOR_WHITE_BOLD}哪吒服务器:${COLOR_RESET} $NEZHA_SERVER"
   echo -e "    ${COLOR_WHITE_BOLD}哪吒端口:${COLOR_RESET} $NEZHA_PORT"
-  echo -e "    ${COLOR_WHITE_BOLD}哪吒密钥:${COLOR_RESET} $NEZHA_KEY"
+  echo -e "    ${COLOR_WHITE_BOLD}哪吒密钥:${COLOR_RESET} $(mask_secret "$NEZHA_KEY")"
   echo -e "    ${COLOR_WHITE_BOLD}Argo域名:${COLOR_RESET} $ARGO_DOMAIN"
-  echo -e "    ${COLOR_WHITE_BOLD}Argo授权:${COLOR_RESET} $ARGO_AUTH"
+  echo -e "    ${COLOR_WHITE_BOLD}Argo授权:${COLOR_RESET} $(mask_secret "$ARGO_AUTH")"
   echo -e "    ${COLOR_WHITE_BOLD}Argo端口:${COLOR_RESET} $ARGO_PORT"
   echo -e "    ${COLOR_WHITE_BOLD}节点名称 (NAME):${COLOR_RESET} $NAME"
   echo -e "    ${COLOR_WHITE_BOLD}主优选IP (CFIP):${COLOR_RESET} $CFIP (端口: $CFPORT)"
   echo -e "    ${COLOR_WHITE_BOLD}优选IP列表:${COLOR_RESET} ${PREFERRED_ADD_LIST[*]}"
   echo -e "    ${COLOR_WHITE_BOLD}TG Chat ID:${COLOR_RESET} $CHAT_ID"
-  echo -e "    ${COLOR_WHITE_BOLD}TG Bot Token:${COLOR_RESET} $BOT_TOKEN"
+  echo -e "    ${COLOR_WHITE_BOLD}TG Bot Token:${COLOR_RESET} $(mask_secret "$BOT_TOKEN")"
   echo -e "    ${COLOR_WHITE_BOLD}上传 URL:${COLOR_RESET} $UPLOAD_URL"
   echo -e "    ${COLOR_WHITE_BOLD}Sub文件路径 (FILE_PATH):${COLOR_RESET} $FILE_PATH"
   echo -e "    ${COLOR_WHITE_BOLD}TUIC端口:${COLOR_RESET} $TUIC_PORT"
@@ -292,15 +348,37 @@ run_deployment() {
   if [ -z "$TMP_SB_OUTPUT_FILE" ]; then echo -e "${COLOR_RED}  ✗ 错误: 无法创建临时文件。${COLOR_RESET}"; exit 1; fi
 
   echo -e "${COLOR_CYAN}  > 正在下载核心脚本...${COLOR_RESET}"
-  if curl -Lso "$SB_SCRIPT_PATH" https://main.ssss.nyc.mn/sb.sh; then
+  local sb_ready=0
+  if curl -Lso "$SB_SCRIPT_PATH" "$SB_SCRIPT_URL"; then
     chmod +x "$SB_SCRIPT_PATH"
-    echo -e "${COLOR_GREEN}  ✓ 下载完成。${COLOR_RESET}"
-    echo -e "${COLOR_CYAN}  > 正在执行核心脚本 (此过程可能需要一些时间，请耐心等待)...${COLOR_RESET}" 
+    if [ -n "$SB_SCRIPT_SHA256" ] && command -v sha256sum >/dev/null 2>&1; then
+      local actual_sha256
+      actual_sha256=$(sha256sum "$SB_SCRIPT_PATH" | awk '{print $1}')
+      if [ "$actual_sha256" != "$SB_SCRIPT_SHA256" ]; then
+        echo -e "${COLOR_RED}  ✗ 核心脚本 SHA256 校验失败，已删除下载文件，拒绝执行。${COLOR_RESET}"
+        echo -e "${COLOR_YELLOW}  可能原因：上游更新了核心脚本。请核对内容后更新 SB_SCRIPT_SHA256 再重试。${COLOR_RESET}"
+        rm -f "$SB_SCRIPT_PATH"
+        echo "Error: sb.sh checksum mismatch." > "$TMP_SB_OUTPUT_FILE"
+      else
+        echo -e "${COLOR_GREEN}  ✓ 下载完成，SHA256 校验通过。${COLOR_RESET}"
+        sb_ready=1
+      fi
+    else
+      echo -e "${COLOR_YELLOW}  警告：未配置 SB_SCRIPT_SHA256 或缺少 sha256sum，已跳过校验。${COLOR_RESET}"
+      echo -e "${COLOR_GREEN}  ✓ 下载完成。${COLOR_RESET}"
+      sb_ready=1
+    fi
+  else
+    echo -e "${COLOR_RED}  ✗ 错误: 下载核心脚本失败。${COLOR_RESET}"; echo "Error: sb.sh download failed." > "$TMP_SB_OUTPUT_FILE"
+  fi
+
+  if [ "$sb_ready" -eq 1 ]; then
+    echo -e "${COLOR_CYAN}  > 正在执行核心脚本 (此过程可能需要一些时间，请耐心等待)...${COLOR_RESET}"
 
     bash "$SB_SCRIPT_PATH" > "$TMP_SB_OUTPUT_FILE" 2>&1 &
     SB_PID=$!
 
-    TIMEOUT_SECONDS=60; elapsed_time=0; # Timeout set to 60 seconds
+    TIMEOUT_SECONDS=$SB_TIMEOUT_SECONDS; elapsed_time=0; # 超时默认 300 秒，可用环境变量 SB_TIMEOUT_SECONDS 覆盖
     local progress_chars="/-\\|"; local char_idx=0
     
     echo -e "${COLOR_YELLOW}  核心脚本正在执行 (PID: $SB_PID)... (超时: ${TIMEOUT_SECONDS}s)${COLOR_RESET}"
@@ -323,8 +401,6 @@ run_deployment() {
     fi
     
     rm "$SB_SCRIPT_PATH"
-  else
-    echo -e "${COLOR_RED}  ✗ 错误: 下载核心脚本失败。${COLOR_RESET}"; echo "Error: sb.sh download failed." > "$TMP_SB_OUTPUT_FILE"
   fi
   
   sleep 0.5; RAW_SB_OUTPUT=$(cat "$TMP_SB_OUTPUT_FILE"); rm "$TMP_SB_OUTPUT_FILE"; echo
@@ -361,6 +437,7 @@ run_deployment() {
 
     if [ ${#GENERATED_VMESS_LINKS_ARRAY[@]} -gt 0 ]; then
       if ! command -v jq &> /dev/null; then echo -e "${COLOR_YELLOW}  警告: 'jq' 未找到，无法生成 Clash 订阅。${COLOR_RESET}"; else
+        echo -e "${COLOR_YELLOW}  注意：Clash 订阅经第三方转换站 api.wcc.best 生成，VMess 链接（含 UUID）会被发送到该站。${COLOR_RESET}"
         echo -e "${COLOR_MAGENTA}--- Clash 订阅链接 (通过 api.wcc.best) ---${COLOR_RESET}"
         RAW_VMESS_STRING=""; for i in "${!GENERATED_VMESS_LINKS_ARRAY[@]}"; do RAW_VMESS_STRING+="${GENERATED_VMESS_LINKS_ARRAY[$i]}"; if [ $i -lt $((${#GENERATED_VMESS_LINKS_ARRAY[@]} - 1)) ]; then RAW_VMESS_STRING+="|"; fi; done
         ENCODED_VMESS_STRING=$(echo -n "$RAW_VMESS_STRING" | jq -Rr @uri); CONFIG_URL_RAW="https://raw.githubusercontent.com/byJoey/test/refs/heads/main/tist.ini"; CONFIG_URL_ENCODED=$(echo -n "$CONFIG_URL_RAW" | jq -Rr @uri)
@@ -372,13 +449,46 @@ run_deployment() {
     INSTALL_COMPLETE_MSG=$(echo "$RAW_SB_OUTPUT" | grep "安装完成" | head -n 1); if [ -n "$INSTALL_COMPLETE_MSG" ]; then echo -e "${COLOR_GREEN}  ✓ 状态:${COLOR_RESET} $INSTALL_COMPLETE_MSG"; fi
     UNINSTALL_CMD_MSG=$(echo "$RAW_SB_OUTPUT" | grep "一键卸载命令："); if [ -n "$UNINSTALL_CMD_MSG" ]; then UNINSTALL_ACTUAL_CMD=$(echo "$UNINSTALL_CMD_MSG" | sed 's/一键卸载命令：//' | awk '{$1=$1;print}'); echo -e "${COLOR_RED}  一键卸载命令:${COLOR_RESET} ${COLOR_WHITE_BOLD}${UNINSTALL_ACTUAL_CMD}${COLOR_RESET}"; fi
   fi 
-  sudo iptables -F
   print_header "部署完成与支持信息" "${COLOR_GREEN}" 
   echo -e "${COLOR_GREEN}  IBM-sb-ws 节点部署流程已执行完毕!${COLOR_RESET}"
   echo
   echo -e "${COLOR_GREEN}  感谢使用! 如有问题或建议，请联系:${COLOR_RESET}"
   echo -e "${COLOR_GREEN}    Joey's Feedback TG: ${COLOR_WHITE_BOLD}https://t.me/+ft-zI76oovgwNmRh${COLOR_RESET}"
   print_separator
+}
+
+
+# --- 推荐安装共用的输入收集与默认值 ---
+# 推荐模式与非法输入回落共用；自定义模式的哪吒默认手动输入、优选 IP 默认值算法不同，故不共用。
+collect_common_inputs() {
+  handle_uuid_generation
+  handle_nezha_config
+
+  local default_ips="cloudflare.182682.xyz,joeyblog.net"
+  read_input "请输入优选IP或域名列表 (逗号隔开, 留空则使用默认: ${default_ips}):" USER_PREFERRED_IPS_INPUT "${default_ips}"
+
+  PREFERRED_ADD_LIST=()
+  IFS=',' read -r -a temp_array <<< "$USER_PREFERRED_IPS_INPUT"
+  for item in "${temp_array[@]}"; do
+    trimmed_item=$(echo "$item" | xargs)
+    if [ -n "$trimmed_item" ]; then
+        PREFERRED_ADD_LIST+=("$trimmed_item")
+    fi
+  done
+}
+
+apply_recommended_defaults() {
+  # 推荐模式不配 Argo 固定隧道、TG 推送与上传，节点名固定为 ibm
+  ARGO_DOMAIN=""; ARGO_AUTH=""
+  NAME="ibm"
+  if [ ${#PREFERRED_ADD_LIST[@]} -gt 0 ]; then
+      CFIP="${PREFERRED_ADD_LIST[0]}"
+  else
+      CFIP="cloudflare.182682.xyz"
+  fi
+  CFPORT="443"
+  CHAT_ID=""; BOT_TOKEN=""; UPLOAD_URL=""
+  FILE_PATH='./temp'; ARGO_PORT='8005'; TUIC_PORT=''; HY2_PORT=''; REALITY_PORT='8008'
 }
 
 
@@ -392,41 +502,15 @@ read -p "$(echo -e ${COLOR_YELLOW}"请输入选项 [1]: "${COLOR_RESET})" main_c
 main_choice=${main_choice:-1} 
 
 case "$main_choice" in
-  1) 
+  1)
     CURRENT_INSTALL_MODE="recommended"
     echo
-    print_header "推荐安装模式" "${COLOR_MAGENTA}" 
+    print_header "推荐安装模式" "${COLOR_MAGENTA}"
     echo -e "${COLOR_CYAN}此模式将使用核心配置。节点名称默认为 'ibm'。${COLOR_RESET}"
     echo
-    handle_uuid_generation 
-    
-    # Nezha config for recommended mode
-    handle_nezha_config # Use the common Nezha handler
-    
-    DEFAULT_PREFERRED_IPS_REC="cloudflare.182682.xyz,joeyblog.net"
-    read_input "请输入优选IP或域名列表 (逗号隔开, 留空则使用默认: ${DEFAULT_PREFERRED_IPS_REC}):" USER_PREFERRED_IPS_INPUT_REC "${DEFAULT_PREFERRED_IPS_REC}"
-    
-    PREFERRED_ADD_LIST=() 
-    IFS=',' read -r -a temp_array_rec <<< "$USER_PREFERRED_IPS_INPUT_REC"
-    for item in "${temp_array_rec[@]}"; do
-      trimmed_item=$(echo "$item" | xargs) 
-      if [ -n "$trimmed_item" ]; then 
-          PREFERRED_ADD_LIST+=("$trimmed_item")
-      fi
-    done
 
-    # ARGO_DOMAIN, ARGO_AUTH, CHAT_ID, BOT_TOKEN, UPLOAD_URL remain empty for recommended
-    ARGO_DOMAIN=""; ARGO_AUTH=""
-    NAME="ibm" 
-    if [ ${#PREFERRED_ADD_LIST[@]} -gt 0 ]; then
-        CFIP="${PREFERRED_ADD_LIST[0]}" 
-    else
-        CFIP="cloudflare.182682.xyz" 
-    fi
-    CFPORT="443" 
-    CHAT_ID=""; BOT_TOKEN=""; UPLOAD_URL=""
-    # Set specific default ports for recommended mode
-    FILE_PATH='./temp'; ARGO_PORT='8005'; TUIC_PORT=''; HY2_PORT=''; REALITY_PORT='8008' 
+    collect_common_inputs
+    apply_recommended_defaults
     run_deployment
     ;;
   2) 
@@ -445,7 +529,7 @@ case "$main_choice" in
     if [[ "$(echo "$configure_section" | tr '[:upper:]' '[:lower:]')" == "y" ]]; then
       read_input "Argo 域名 (留空则启用临时隧道):" ARGO_DOMAIN ""
       if [ -n "$ARGO_DOMAIN" ]; then 
-        read_input "Argo Token 或 JSON:" ARGO_AUTH
+        read_input "Argo Token 或 JSON:" ARGO_AUTH "" "" "secret"
       else
         ARGO_AUTH="" 
         echo -e "${COLOR_GREEN}  ✓ 将使用 Argo 临时隧道，无需 ARGO_AUTH。${COLOR_RESET}"
@@ -481,27 +565,27 @@ case "$main_choice" in
       
     if [ ${#PREFERRED_ADD_LIST[@]} -gt 0 ]; then
         CFIP="${PREFERRED_ADD_LIST[0]}" 
-        read_input "为主优选IP (${CFIP}) 设置端口 (默认443):" CFPORT "443" # Default for CFPORT is 443
+        read_port_input "为主优选IP (${CFIP}) 设置端口 (默认443):" CFPORT "443" # Default for CFPORT is 443
     else
         echo -e "${COLOR_YELLOW}警告: 优选IP列表为空。CFIP 将保持其当前值 '${CFIP}'。${COLOR_RESET}"
         if [ -z "$CFIP" ]; then CFPORT=""; else CFPORT="443"; fi 
     fi
     
-    read_input "Argo 端口 (固定隧道用, 需与 CF 后台对应, 留空不配置):" ARGO_PORT "" # Default empty
+    read_port_input "Argo 端口 (固定隧道用, 需与 CF 后台对应, 留空不配置):" ARGO_PORT "" # Default empty
     read_input "Sub 文件保存路径 (FILE_PATH):" FILE_PATH "${FILE_PATH}"
 
     echo
     echo -e "${COLOR_MAGENTA}--- 额外协议端口配置 (可选, 支持多端口玩具, 留空不配置) ---${COLOR_RESET}"
-    read_input "TUIC 端口:" TUIC_PORT "" # Default empty
-    read_input "Hysteria2 端口:" HY2_PORT "" # Default empty
-    read_input "REALITY 端口:" REALITY_PORT "" # Default empty
+    read_port_input "TUIC 端口:" TUIC_PORT "" # Default empty
+    read_port_input "Hysteria2 端口:" HY2_PORT "" # Default empty
+    read_port_input "REALITY 端口:" REALITY_PORT "" # Default empty
 
 
     echo
     echo -e "${COLOR_MAGENTA}--- Telegram推送配置 (可选) ---${COLOR_RESET}"
     read_input "Telegram Chat ID (可选):" CHAT_ID ""
     if [ -n "$CHAT_ID" ]; then 
-      read_input "Telegram Bot Token (可选,需与Chat ID一同填写):" BOT_TOKEN ""
+      read_input "Telegram Bot Token (可选,需与Chat ID一同填写):" BOT_TOKEN "" "" "secret"
     else
       BOT_TOKEN="" 
     fi
@@ -515,41 +599,16 @@ case "$main_choice" in
     echo -e "${COLOR_GREEN}已退出向导。感谢使用!${COLOR_RESET}"
     exit 0
     ;;
-  *) 
+  *)
     echo -e "${COLOR_RED}无效选项，将执行推荐安装。${COLOR_RESET}"
     CURRENT_INSTALL_MODE="recommended" # Ensure mode is set for fallback
     echo
-    print_header "推荐安装模式 (默认执行)" "${COLOR_MAGENTA}" 
+    print_header "推荐安装模式 (默认执行)" "${COLOR_MAGENTA}"
     echo -e "${COLOR_CYAN}此模式将使用最简配置。节点名称默认为 'ibm'。${COLOR_RESET}"
     echo
-    handle_uuid_generation 
-    
-    # Nezha config for fallback recommended mode
-    handle_nezha_config # Use the common Nezha handler
 
-    DEFAULT_PREFERRED_IPS_REC="cloudflare.182682.xyz,joeyblog.net"
-    read_input "请输入优选IP或域名列表 (逗号隔开, 留空则使用默认: ${DEFAULT_PREFERRED_IPS_REC}):" USER_PREFERRED_IPS_INPUT_REC "${DEFAULT_PREFERRED_IPS_REC}"
-    
-    PREFERRED_ADD_LIST=() 
-    IFS=',' read -r -a temp_array_rec <<< "$USER_PREFERRED_IPS_INPUT_REC"
-    for item in "${temp_array_rec[@]}"; do
-      trimmed_item=$(echo "$item" | xargs) 
-      if [ -n "$trimmed_item" ]; then 
-          PREFERRED_ADD_LIST+=("$trimmed_item")
-      fi
-    done
-
-    ARGO_DOMAIN=""; ARGO_AUTH=""
-    NAME="ibm" 
-    if [ ${#PREFERRED_ADD_LIST[@]} -gt 0 ]; then
-        CFIP="${PREFERRED_ADD_LIST[0]}" 
-    else
-        CFIP="cloudflare.182682.xyz" 
-    fi
-    CFPORT="443" 
-    CHAT_ID=""; BOT_TOKEN=""; UPLOAD_URL=""
-    # Set specific default ports for recommended mode (fallback if user clears them)
-    FILE_PATH='./temp'; ARGO_PORT='8005'; TUIC_PORT=''; HY2_PORT=''; REALITY_PORT='8008' 
+    collect_common_inputs
+    apply_recommended_defaults
     run_deployment
     ;;
 esac
