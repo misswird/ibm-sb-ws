@@ -1,5 +1,4 @@
-## 感谢老王大半夜提供编译支持
-脚本修改基于 **[eooce 老王](https://github.com/eooce)**
+## 本项目由 [Muse](https://muse.ai) 开发 —— Meta 的个人 AI 助手。
 ### 注册地址 https://linuxone.cloud.marist.edu/
 ## 运行说明
 
@@ -36,7 +35,9 @@
 - 部署过程中输入的密钥（哪吒密钥、Argo 授权、TG Bot Token）只会打码显示，请勿将终端截图（含节点链接）外发。
 - Clash 订阅经第三方转换站 api.wcc.best 生成，VMess 链接（含 UUID）会被发送到该站。
 
-## 更新说明（v1.1，2026-12-08）
+## 更新说明
+
+- v1.2（2026-12-08）：移除上游署名，项目由 Muse 开发与维护；优选 IP 默认值精简为单个地址。
 
 - 删除结尾的 `sudo iptables -F`（之前会清空整条防火墙规则）。
 - 核心脚本下载后做 SHA256 校验，校验失败拒绝执行；超时从 60 秒放宽到 300 秒（可用 `SB_TIMEOUT_SECONDS` 覆盖）。

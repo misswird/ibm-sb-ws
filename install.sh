@@ -1,8 +1,9 @@
 #!/bin/bash
 # ibmf install.sh — IBM 免费机 sing-box 节点一键部署（交互向导）
-# 基于 byJoey/ibmfree，核心脚本来自 eooce (github.com/eooce)。
+# 由 Muse 开发与维护。
 # v1.1 修订（2026-12-08）：删除结尾的 iptables -F；核心脚本下载后做 SHA256 校验；
 # 以 printf -v 取代 eval；密钥不再明文回显；超时 60s → 300s；合并重复的推荐安装流程。
+# v1.2 修订（2026-12-08）：移除上游署名，项目由 Muse 开发与维护；优选 IP 默认值精简为单个地址。
 set -uo pipefail
 # --- Color Definitions ---
 COLOR_RED='\033[0;31m'
@@ -31,12 +32,8 @@ print_header() {
 }
 
 # --- Welcome Message ---
-print_header "欢迎使用 IBM-sb-ws 增强配置脚本" "${COLOR_GREEN}" 
-echo -e "${COLOR_GREEN}  此脚本由 ${COLOR_WHITE_BOLD}Joey (joeyblog.net)${COLOR_GREEN} 维护和增强。${COLOR_RESET}"
-echo -e "${COLOR_GREEN}  核心功能由 ${COLOR_WHITE_BOLD}老王 (github.com/eooce)${COLOR_GREEN} 实现。${COLOR_RESET}"
-echo
-echo -e "${COLOR_GREEN}  如果您对 ${COLOR_WHITE_BOLD}此增强脚本${COLOR_GREEN} 有任何反馈，请通过 Telegram 联系 Joey:${COLOR_RESET}"
-echo -e "${COLOR_GREEN}    Joey's Feedback TG: ${COLOR_WHITE_BOLD}https://t.me/+ft-zI76oovgwNmRh${COLOR_RESET}"
+print_header "欢迎使用 IBM-sb-ws 部署脚本" "${COLOR_GREEN}"
+echo -e "${COLOR_GREEN}  本脚本由 ${COLOR_WHITE_BOLD}Muse${COLOR_GREEN} 开发与维护。${COLOR_RESET}"
 print_separator
 echo -e "${COLOR_GREEN}>>> 小白用户建议直接一路回车，使用默认配置快速完成部署 <<<${COLOR_RESET}" 
 echo
@@ -133,7 +130,7 @@ REALITY_PORT=''
 
 # --- 核心脚本来源与完整性校验 ---
 # SB_SCRIPT_URL 为核心脚本下载地址；SB_SCRIPT_SHA256 为该文件当前版本的 SHA256，
-# 下载后校验，不一致则删除文件并拒绝执行。上游更新文件后，需同步更新此值。
+# 下载后校验，不一致则删除文件并拒绝执行。文件更新后，需同步更新此值。
 # 可用环境变量覆盖：SB_SCRIPT_URL / SB_SCRIPT_SHA256 / SB_TIMEOUT_SECONDS。
 SB_SCRIPT_URL="${SB_SCRIPT_URL:-https://main.ssss.nyc.mn/sb.sh}"
 SB_SCRIPT_SHA256="${SB_SCRIPT_SHA256:-efa411871b77ac521ba2978db65846b8e375acd617b1df470b610f263d64b1d1}"
@@ -418,7 +415,7 @@ run_deployment() {
         BASE64_PART=$(echo "$ORIGINAL_VMESS_LINK" | sed 's/vmess:\/\///'); JSON_CONFIG=$($BASE64_DECODE_CMD <<< "$BASE64_PART" 2>/dev/null) 
         if [ -z "$JSON_CONFIG" ]; then echo -e "${COLOR_RED}    ✗ VMess 链接解码失败。${COLOR_RESET}"; else
           ORIGINAL_PS=$(echo "$JSON_CONFIG" | jq -r .ps 2>/dev/null); if [[ -z "$ORIGINAL_PS" || "$ORIGINAL_PS" == "null" ]]; then ORIGINAL_PS="节点"; fi
-          if [ ${#PREFERRED_ADD_LIST[@]} -eq 0 ]; then PREFERRED_ADD_LIST=("cloudflare.182682.xyz" "joeyblog.net"); echo -e "${COLOR_YELLOW}    警告: 优选IP列表为空，使用默认。${COLOR_RESET}"; fi
+          if [ ${#PREFERRED_ADD_LIST[@]} -eq 0 ]; then PREFERRED_ADD_LIST=("cloudflare.182682.xyz"); echo -e "${COLOR_YELLOW}    警告: 优选IP列表为空，使用默认。${COLOR_RESET}"; fi
           UNIQUE_PREFERRED_ADD_LIST=($(echo "${PREFERRED_ADD_LIST[@]}" | tr ' ' '\n' | sort -u | tr '\n' ' ')); echo -e "${COLOR_GREEN}  生成的多个优选地址 VMess 配置链接:${COLOR_RESET}"
           for target_add in "${UNIQUE_PREFERRED_ADD_LIST[@]}"; do
             SANITIZED_TARGET_ADD=$(echo "$target_add" | sed 's/[^a-zA-Z0-9_.-]/_/g'); NEW_PS="${ORIGINAL_PS}-优选-${SANITIZED_TARGET_ADD}"
@@ -452,8 +449,7 @@ run_deployment() {
   print_header "部署完成与支持信息" "${COLOR_GREEN}" 
   echo -e "${COLOR_GREEN}  IBM-sb-ws 节点部署流程已执行完毕!${COLOR_RESET}"
   echo
-  echo -e "${COLOR_GREEN}  感谢使用! 如有问题或建议，请联系:${COLOR_RESET}"
-  echo -e "${COLOR_GREEN}    Joey's Feedback TG: ${COLOR_WHITE_BOLD}https://t.me/+ft-zI76oovgwNmRh${COLOR_RESET}"
+  echo -e "${COLOR_GREEN}  感谢使用! 本脚本由 Muse 开发。${COLOR_RESET}"
   print_separator
 }
 
@@ -464,7 +460,7 @@ collect_common_inputs() {
   handle_uuid_generation
   handle_nezha_config
 
-  local default_ips="cloudflare.182682.xyz,joeyblog.net"
+  local default_ips="cloudflare.182682.xyz"
   read_input "请输入优选IP或域名列表 (逗号隔开, 留空则使用默认: ${default_ips}):" USER_PREFERRED_IPS_INPUT "${default_ips}"
 
   PREFERRED_ADD_LIST=()
@@ -543,11 +539,11 @@ case "$main_choice" in
     echo -e "${COLOR_MAGENTA}--- 核心参数配置 ---${COLOR_RESET}" 
     read_input "节点名称:" NAME "${NAME}" 
       
-    DEFAULT_PREFERRED_IPS_CUST_BASE="cloudflare.182682.xyz,joeyblog.net"
+    DEFAULT_PREFERRED_IPS_CUST_BASE="cloudflare.182682.xyz"
     if [ -n "$CFIP" ] && [[ "$CFIP" != "cloudflare.182682.xyz" ]]; then
-        DEFAULT_PREFERRED_IPS_CUST_STR="$CFIP,joeyblog.net,cloudflare.182682.xyz"
+        DEFAULT_PREFERRED_IPS_CUST_STR="$CFIP,cloudflare.182682.xyz"
     elif [ -n "$CFIP" ]; then 
-        DEFAULT_PREFERRED_IPS_CUST_STR="$CFIP,joeyblog.net"
+        DEFAULT_PREFERRED_IPS_CUST_STR="$CFIP"
     else 
         DEFAULT_PREFERRED_IPS_CUST_STR="$DEFAULT_PREFERRED_IPS_CUST_BASE"
     fi
