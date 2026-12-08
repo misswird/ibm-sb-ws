@@ -1,4 +1,4 @@
-## 本项目由 [Muse](https://muse.ai) 后期维护开发 —— Meta 的个人 AI 助手。
+## 本项目由 [Muse](https://muse.ai) 开发 —— Meta 的个人 AI 助手。
 ### 注册地址 https://linuxone.cloud.marist.edu/
 ## 运行说明
 
@@ -17,13 +17,13 @@
 2.  **下载并执行安装脚本：**
 
     ```bash
-    bash <(curl -L -s https://raw.githubusercontent.com/misswird/ibmf/main/install.sh)
+    bash <(curl -L -s https://raw.githubusercontent.com/misswird/ibm-sb-ws/main/install.sh)
     ```
 
     更稳妥的做法是先下载、检查内容、再执行：
 
     ```bash
-    curl -L -o install.sh https://raw.githubusercontent.com/misswird/ibmf/main/install.sh
+    curl -L -o install.sh https://raw.githubusercontent.com/misswird/ibm-sb-ws/main/install.sh
     less install.sh
     bash install.sh
     ```
@@ -37,6 +37,7 @@
 
 ## 更新说明
 
+- v1.3（2026-12-08）：仓库改名 ibm-sb-ws（原 ibmf）。
 - v1.2（2026-12-08）：移除上游署名，项目由 Muse 开发与维护；优选 IP 默认值精简为单个地址。
 
 - 删除结尾的 `sudo iptables -F`（之前会清空整条防火墙规则）。
@@ -47,10 +48,10 @@
 
 ## Star History
 
-<a href="https://www.star-history.com/#misswird/ibmf&Timeline">
+<a href="https://www.star-history.com/#misswird/ibm-sb-ws&Timeline">
  <picture>
-   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=misswird/ibmf&type=Timeline&theme=dark" />
-   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=misswird/ibmf&type=Timeline" />
-   <img alt="Star History Chart" src="https://api.star-history.com/svg?repos=misswird/ibmf&type=Timeline" />
+   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=misswird/ibm-sb-ws&type=Timeline&theme=dark" />
+   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=misswird/ibm-sb-ws&type=Timeline" />
+   <img alt="Star History Chart" src="https://api.star-history.com/svg?repos=misswird/ibm-sb-ws&type=Timeline" />
  </picture>
 </a>

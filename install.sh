@@ -1,9 +1,10 @@
 #!/bin/bash
-# ibmf install.sh — IBM 免费机 sing-box 节点一键部署（交互向导）
+# ibm-sb-ws install.sh — IBM 免费机 sing-box 节点一键部署（交互向导）
 # 由 Muse 开发与维护。
 # v1.1 修订（2026-12-08）：删除结尾的 iptables -F；核心脚本下载后做 SHA256 校验；
 # 以 printf -v 取代 eval；密钥不再明文回显；超时 60s → 300s；合并重复的推荐安装流程。
 # v1.2 修订（2026-12-08）：移除上游署名，项目由 Muse 开发与维护；优选 IP 默认值精简为单个地址。
+# v1.3 修订（2026-12-08）：仓库改名 ibm-sb-ws（原 ibmf），与代理脚本定位一致。
 set -uo pipefail
 # --- Color Definitions ---
 COLOR_RED='\033[0;31m'
